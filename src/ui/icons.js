@@ -56,5 +56,9 @@ export const ICONS = {
   edit: s('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
   user: s('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
   list: s('<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>'),
+  worktree: s('<rect x="3" y="3.5" width="7.5" height="6" rx="1.5"/><rect x="13.5" y="14.5" width="7.5" height="6" rx="1.5"/><rect x="13.5" y="3.5" width="7.5" height="6" rx="1.5"/><path d="M6.75 9.5v4a4 4 0 0 0 4 4h2.75M10.5 6.5h3"/>'),
+  lock: s('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>'),
+  unlock: s('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 7.7-1.5"/>'),
+  move: s('<path d="M5 12h14M15 8l4 4-4 4"/><path d="M5 5v14"/>'),
   tree: s('<path d="M4 4h6M8 4v14a2 2 0 0 0 2 2h4M8 10h6"/><rect x="14" y="8" width="7" height="4" rx="1"/><rect x="14" y="18" width="7" height="4" rx="1"/>'),
 };

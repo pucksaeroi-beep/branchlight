@@ -60,16 +60,39 @@ function watch(repo) {
       const s = String(f);
       if (/(^|\/)(node_modules|\.next|dist|build|target|\.venv)\//.test(s)) return;
       if (s.startsWith('.git/')) {
-        if (/^\.git\/(objects|logs)\//.test(s) || s.endsWith('.lock')) return;
+        if (/^\.git\/(objects|logs)\//.test(s) || s.endsWith('.lock') || /^\.git\/worktrees\/[^/]+\/(index|logs\/)/.test(s)) return;
         return fire('git');
       }
       if (s === '.git') return;
       fire('work');
     }));
   } catch { /* volume without FSEvents: the renderer still refreshes on focus */ }
+  // A linked worktree keeps HEAD/index in <common>/.git/worktrees/<name> and shares refs with the main
+  // repository, outside the folder watched above.
+  const gd = G.gitDir(repo);
+  if (path.resolve(gd) !== path.join(repo, '.git')) {
+    let common = path.resolve(gd, '..', '..');
+    try { common = path.resolve(gd, fs.readFileSync(path.join(gd, 'commondir'), 'utf8').trim()); } catch { /* default layout */ }
+    const own = path.relative(common, gd);
+    try {
+      ws.push(fs.watch(common, { recursive: true }, (_ev, f) => {
+        const s = String(f || '');
+        if (!s || /^(objects|logs)\//.test(s) || s.endsWith('.lock')) return;
+        if (s.startsWith('worktrees/') && !(s === own || s.startsWith(own + '/'))) return;
+        fire('git');
+      }));
+    } catch { /* ignore */ }
+  }
   watchers.set(repo, ws);
 }
 function unwatch(repo) { for (const w of watchers.get(repo) || []) w.close(); watchers.delete(repo); }
+// A worktree folder that was removed or moved: stop watching it and drop it from tabs and recents.
+function forgetRepo(p) {
+  const r = path.resolve(p);
+  unwatch(r); allowed.delete(r);
+  config.tabs = config.tabs.filter((t) => t !== r); config.recent = config.recent.filter((t) => t !== r);
+  saveConfig();
+}
 
 // ---------------- window ----------------
 let win = null;
@@ -133,7 +156,7 @@ function buildMenu() {
       { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' }])] },
     { label: 'Repository', submenu: [
       item('Fetch', 'Cmd+Shift+F', 'fetch'), item('Pull', 'Cmd+Shift+L', 'pull'), item('Push', 'Cmd+Shift+P', 'push'), { type: 'separator' },
-      item('New Branch…', 'Cmd+Shift+B', 'branch'), item('New Tag…', 'Cmd+Shift+T', 'tag'), { type: 'separator' },
+      item('New Branch…', 'Cmd+Shift+B', 'branch'), item('New Tag…', 'Cmd+Shift+T', 'tag'), item('New Worktree…', 'Cmd+Alt+N', 'worktree'), { type: 'separator' },
       item('Stash Changes…', 'Cmd+Shift+S', 'stash'), item('Pop Stash', 'Cmd+Shift+Alt+S', 'pop'), { type: 'separator' },
       item('Commit', 'Cmd+Enter', 'commit'), item('Stage All', 'Cmd+Shift+A', 'stage-all'), item('Unstage All', 'Cmd+Shift+U', 'unstage-all')] },
     { role: 'windowMenu' },
@@ -174,8 +197,9 @@ function registerIpc() {
     await G.git(r.filePaths[0], ['init', '-b', 'main']);
     return addRepo(r.filePaths[0]);
   });
-  handle('repo:pickDir', async () => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], message: 'Clone into…' });
+  handle('repo:pickDir', async (message, defaultPath) => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], message: typeof message === 'string' ? message : 'Clone into…',
+      defaultPath: typeof defaultPath === 'string' && fs.existsSync(defaultPath) ? defaultPath : undefined });
     return r.canceled ? null : r.filePaths[0];
   });
   handle('repo:clone', async (url, parent, name) => {
@@ -188,14 +212,15 @@ function registerIpc() {
   // read-only queries
   handle('git:snapshot', async (repo, opts = {}) => {
     repo = repoOf(repo);
-    const [st, refs, stashes, remotes] = await Promise.all([G.status(repo), G.refs(repo), G.stashes(repo), G.remotes(repo)]);
+    const [st, refs, stashes, remotes, worktrees] = await Promise.all([G.status(repo), G.refs(repo), G.stashes(repo), G.remotes(repo), G.worktrees(repo)]);
     const commits = await G.log(repo, { limit: opts.limit || 3000, all: true });
     const head = await G.run(repo, ['rev-parse', 'HEAD']);
     const ident = await Promise.all([G.run(repo, ['config', 'user.name']), G.run(repo, ['config', 'user.email'])]);
-    return { status: st, refs, stashes, remotes, commits, head: head.code === 0 ? head.out.trim() : null,
+    return { status: st, refs, stashes, remotes, worktrees, commits, head: head.code === 0 ? head.out.trim() : null,
       user: { name: ident[0].out.trim(), email: ident[1].out.trim() } };
   });
   handle('git:status', async (repo) => G.status(repoOf(repo)));
+  handle('git:worktrees', async (repo) => G.worktrees(repoOf(repo)));
   handle('git:commit', (repo, sha) => G.commit(repoOf(repo), sha));
   handle('git:commitDiff', (repo, sha, file, opts) => G.commitDiff(repoOf(repo), sha, { path: paths(file.path)[0], from: file.from ? paths(file.from)[0] : null }, opts));
   handle('git:workingDiff', (repo, file, staged, opts) => G.workingDiff(repoOf(repo), { ...file, path: paths(file.path)[0], from: file.from ? paths(file.from)[0] : null }, staged, opts));
@@ -249,6 +274,41 @@ function registerIpc() {
     removeRemote: (r, name) => G.git(r, ['remote', 'remove', ref(name)]),
     ignore: (r, pattern) => fs.promises.appendFile(path.join(r, '.gitignore'), (fs.existsSync(path.join(r, '.gitignore')) && !fs.readFileSync(path.join(r, '.gitignore'), 'utf8').endsWith('\n') ? '\n' : '') + paths(pattern)[0] + '\n'),
     setIdentity: (r, name, email) => Promise.all([G.git(r, ['config', 'user.name', String(name)]), G.git(r, ['config', 'user.email', String(email)])]),
+    // worktrees: paths to existing worktrees must be ones git lists; commands run from the main worktree
+    worktreeAdd: async (r, { dir, mode, branch, base } = {}) => {
+      const d = G.safeDir(dir);
+      const args = { new: ['-b', ref(branch), d, ref(base || 'HEAD')], track: ['--track', '-b', ref(branch), d, ref(base)],
+        existing: [d, ref(branch)], detached: ['--detach', d, ref(base || 'HEAD')] }[mode];
+      if (!args) throw new Error('Unknown worktree mode ' + mode);
+      await G.git(r, ['worktree', 'add', ...args]);
+      return G.real(d);
+    },
+    worktreeRemove: async (r, p, force) => {
+      const w = await G.findWorktree(r, p);
+      if (w.main) throw new Error('The main worktree cannot be removed');
+      const main = (await G.worktrees(r))[0].path;
+      unwatch(path.resolve(w.path)); // no change storm while git deletes the folder
+      try { await G.git(main, ['worktree', 'remove', ...(force ? ['--force'] : []), w.path]); } catch (e) {
+        if (allowed.has(path.resolve(w.path))) watch(path.resolve(w.path));
+        throw e;
+      }
+      forgetRepo(w.path);
+    },
+    worktreeMove: async (r, p, to) => {
+      const w = await G.findWorktree(r, p);
+      if (w.main) throw new Error('The main worktree cannot be moved');
+      const d = G.safeDir(to);
+      const main = (await G.worktrees(r))[0].path;
+      await G.git(main, ['worktree', 'move', w.path, d]);
+      forgetRepo(w.path);
+      return G.real(d);
+    },
+    worktreeLock: async (r, p, reason) => {
+      const w = await G.findWorktree(r, p);
+      return G.git(r, ['worktree', 'lock', ...(reason ? ['--reason', String(reason)] : []), w.path]);
+    },
+    worktreeUnlock: async (r, p) => G.git(r, ['worktree', 'unlock', (await G.findWorktree(r, p)).path]),
+    worktreePrune: (r) => G.git(r, ['worktree', 'prune', '-v']),
     // network
     fetch: (r) => G.stream(r, ['fetch', '--all', '--prune', '--progress'], (l) => win?.webContents.send('progress', l)),
     pull: (r, mode) => G.stream(r, ['pull', '--progress', mode === 'rebase' ? '--rebase' : mode === 'ff-only' ? '--ff-only' : '--no-rebase'], (l) => win?.webContents.send('progress', l)),
@@ -272,6 +332,14 @@ function registerIpc() {
   handle('shell:editor', (repo, file) => {
     const target = file ? path.join(repoOf(repo), paths(file)[0]) : repoOf(repo);
     execFile('open', ['-a', 'Visual Studio Code', target], (e) => { if (e) shell.openPath(target); });
+  });
+  // Finder / Terminal / editor for a worktree that may not be open as a tab
+  handle('shell:worktree', async (repo, p, how) => {
+    const w = await G.findWorktree(repoOf(repo), p);
+    if (w.missing) throw new Error('The folder no longer exists: ' + w.path);
+    if (how === 'terminal') return execFile('open', ['-a', 'Terminal', w.path]);
+    if (how === 'editor') return execFile('open', ['-a', 'Visual Studio Code', w.path], (e) => { if (e) shell.openPath(w.path); });
+    return shell.openPath(w.path);
   });
   handle('shell:external', (url) => { if (/^https?:\/\//.test(url)) shell.openExternal(url); });
   handle('clip:copy', (text) => clipboard.writeText(String(text)));

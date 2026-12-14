@@ -1,6 +1,7 @@
 // User-facing git actions: dialogs, confirmations and context menus.
 import { h, icon, popupMenu, modal, confirm, toast } from './ui/h.js';
 import { app, op, render, showError } from './app.js';
+import * as W from './worktrees.js';
 
 const R = () => app.active;
 const short = (sha) => sha.slice(0, 7);
@@ -12,6 +13,8 @@ const localNames = () => new Set(R().snap.refs.local.map((b) => b.name));
 
 export async function checkout(name) {
   if (name === R().branch) return;
+  const wt = R().worktreeOf(name);
+  if (wt) return W.busyBranch(name, wt);
   if (await op('checkout', [name], { ok: `Switched to ${name}`, quiet: true })) return;
   if (!/would be overwritten|commit your changes or stash/i.test(app.lastError || '')) return showError(app.lastError, 'switch');
   const r = await modal(`Switch to ${name}?`, h('p', {}, 'Your local changes conflict with that branch. Branchlight can stash them, switch, and re-apply them on the new branch.'),
@@ -151,10 +154,12 @@ export function commitMenu(c, e) {
   }
   const branches = (repo.refsBySha.get(c.sha) || []).filter((r) => r.kind === 'local' && !r.current);
   popupMenu([
-    ...branches.map((b) => ({ label: `Check Out ${b.name}`, icon: 'branch', onClick: () => checkout(b.name) })),
+    ...branches.map((b) => (b.wt ? { label: `Open Worktree of ${b.name}`, icon: 'worktree', onClick: () => W.open(b.wt) }
+      : { label: `Check Out ${b.name}`, icon: 'branch', onClick: () => checkout(b.name) })),
     { label: 'Check Out This Commit…', icon: 'commit', onClick: () => checkoutCommit(c.sha) },
     '-',
     { label: 'New Branch Here…', icon: 'branch', kbd: '⇧⌘B', onClick: () => newBranch(c.sha) },
+    { label: 'New Worktree Here…', icon: 'worktree', onClick: () => W.create({ mode: 'new', at: c.sha }) },
     { label: 'New Tag Here…', icon: 'tag', kbd: '⇧⌘T', onClick: () => newTag(c.sha) },
     '-',
     { label: 'Cherry-pick', icon: 'cherry', onClick: () => cherryPick(c) },
@@ -173,8 +178,11 @@ export function refMenu(r, e) {
   const cur = R().branch;
   if (r.kind === 'local') {
     const b = r.ref;
+    const wt = R().worktreeOf(r.name);
     return popupMenu([
-      { label: r.current ? `${r.name} is checked out` : `Check Out ${r.name}`, icon: 'check', disabled: r.current, onClick: () => checkout(r.name) },
+      wt ? { label: `Open Worktree (${wt.path.split('/').pop()})`, icon: 'worktree', onClick: () => W.open(wt) }
+        : { label: r.current ? `${r.name} is checked out` : `Check Out ${r.name}`, icon: 'check', disabled: r.current, onClick: () => checkout(r.name) },
+      { label: `New Worktree for ${r.name}…`, icon: 'worktree', disabled: r.current || !!wt, onClick: () => W.create({ mode: 'existing', branch: r.name }) },
       '-',
       { label: `Merge ${r.name} into ${cur}`, icon: 'merge', disabled: r.current || !cur, onClick: () => merge(r.name) },
       { label: `Rebase ${cur} onto ${r.name}`, icon: 'branch', disabled: r.current || !cur, onClick: () => rebase(r.name) },
@@ -183,7 +191,7 @@ export function refMenu(r, e) {
       { label: b.upstream ? `Tracking ${b.upstream}…` : 'Set Upstream…', icon: 'cloud', onClick: () => setUpstream(r.name) },
       { label: 'New Branch From Here…', icon: 'branch', onClick: () => newBranch(b.sha) },
       { label: 'Rename…', icon: 'edit', onClick: () => renameBranch(r.name) },
-      { label: 'Delete…', icon: 'trash', danger: true, disabled: r.current, onClick: () => deleteBranch(r.name) },
+      { label: wt ? 'Delete… (in use by a worktree)' : 'Delete…', icon: 'trash', danger: true, disabled: r.current || !!wt, onClick: () => deleteBranch(r.name) },
       '-',
       { label: 'Copy Branch Name', icon: 'copy', onClick: () => copy(r.name) },
     ], e);
@@ -191,6 +199,7 @@ export function refMenu(r, e) {
   if (r.kind === 'remote') {
     return popupMenu([
       { label: `Check Out ${r.name}`, icon: 'check', onClick: () => checkoutRemote(r.name) },
+      { label: 'New Worktree from Here…', icon: 'worktree', onClick: () => (localNames().has(r.ref.branch) ? W.create({ mode: 'new', at: r.name }) : W.create({ mode: 'existing', branch: r.name })) },
       { label: `Merge into ${cur}`, icon: 'merge', disabled: !cur, onClick: () => merge(r.name) },
       { label: `Rebase ${cur} onto ${r.name}`, icon: 'branch', disabled: !cur, onClick: () => rebase(r.name) },
       '-',
@@ -211,7 +220,7 @@ export function refMenu(r, e) {
 }
 
 export function refOpen(r) {
-  if (r.kind === 'local') return checkout(r.name);
+  if (r.kind === 'local') return r.wt ? W.open(r.wt) : checkout(r.name);
   if (r.kind === 'remote') return checkoutRemote(r.name);
   if (r.kind === 'tag') return checkoutCommit(r.ref.sha);
 }

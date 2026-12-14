@@ -40,6 +40,13 @@ export class Repo {
   get changes() { const s = this.status; return s ? s.staged.length + s.unstaged.length + s.conflicts.length : 0; }
   get branch() { return this.status?.branch; }
   get operation() { return this.status?.operation; }
+  get worktrees() { return this.snap?.worktrees || []; }
+  /** The worktree this tab shows (null when git can't list them). */
+  get worktree() { return this.worktrees.find((w) => w.current) || null; }
+  /** True for a linked worktree (not the main checkout). */
+  get linked() { const w = this.worktree; return !!w && !w.main; }
+  /** Another worktree that has `branch` checked out, if any. */
+  worktreeOf(branch) { return this.worktrees.find((w) => !w.current && w.branch === branch) || null; }
 
   /** Full reload of refs, status, stashes and history. */
   async load() {
@@ -81,7 +88,7 @@ export class Repo {
       const twin = b.upstream && remoteAt.get(b.upstream);
       const sameSha = twin && twin.sha === b.sha;
       if (sameSha) usedRemote.add(twin.name);
-      push(b.sha, { kind: 'local', name: b.name, current: b.current, remote: sameSha ? twin.name : null, ref: b });
+      push(b.sha, { kind: 'local', name: b.name, current: b.current, remote: sameSha ? twin.name : null, ref: b, wt: this.worktreeOf(b.name) });
     }
     for (const r of refs.remote) if (!usedRemote.has(r.name)) push(r.sha, { kind: 'remote', name: r.name, ref: r });
     for (const t of refs.tags) push(t.sha, { kind: 'tag', name: t.name, ref: t });

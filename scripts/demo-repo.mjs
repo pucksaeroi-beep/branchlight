@@ -135,4 +135,11 @@ write(work, 'src/cache.js', "const store = new Map();\n\nexport function cached(
 append(work, 'README.md', '\n## Caching\n\nResponses are cached for 10 minutes.\n');
 git(work, 'add', 'README.md');
 
+// two more checkouts next to the repo: feature/alerts with an edit in progress, and a locked release worktree
+const wts = join(base, 'aurora-weather.worktrees');
+git(work, 'worktree', 'add', '-q', join(wts, 'feature-alerts'), 'feature/alerts');
+append(join(wts, 'feature-alerts'), 'src/alerts.js', "\nexport const SOURCES = ['tmd', 'noaa'];\n");
+git(work, 'worktree', 'add', '-q', '-b', 'release/0.3', join(wts, 'release-0.3'), 'v0.2.0');
+git(work, 'worktree', 'lock', '--reason', 'release build in progress', join(wts, 'release-0.3'));
+
 console.log('Demo repository ready →', work);

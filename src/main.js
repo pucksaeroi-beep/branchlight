@@ -3,6 +3,7 @@ import './styles/app.css';
 import { h, icon, clear, add, modal, toast, popupMenu, debounce, confirm, fmtDate } from './ui/h.js';
 import { app, Repo, S, op, showError, identityDialog } from './app.js';
 import * as A from './actions.js';
+import * as W from './worktrees.js';
 import { createGraph } from './views/graph.js';
 import { createSidebar } from './views/sidebar.js';
 import { createPanel } from './views/panel.js';
@@ -35,7 +36,7 @@ const workspace = h('main', { class: 'workspace' }, sidebar.el, resizerL, center
 const root = h('div', { class: 'app' }, titlebar, toolbar, workspace, welcomeEl);
 document.body.append(root);
 
-app.views = { render, renderToolbar, graph };
+app.views = { render, renderToolbar, graph, openFolder: (p) => openRecent(p), closeTab: (r, o) => closeTab(r, o), selectSha: (sha) => selectSha(sha, true) };
 
 // ---------------------------------------------------------------- rendering
 function render() {
@@ -64,8 +65,9 @@ function render() {
 function renderTabs() {
   clear(tabsEl);
   for (const r of app.tabs) {
-    const t = h('div', { class: 'tab' + (r === app.active ? ' active' : ''), title: r.path },
-      icon('repo'), h('span', { class: 'tab-name' }, r.name),
+    const main = r.linked ? r.worktrees[0].path.split('/').pop() : null;
+    const t = h('div', { class: 'tab' + (r === app.active ? ' active' : '') + (main ? ' wt' : ''), title: main ? `${r.path}\nWorktree of ${main}` : r.path },
+      icon(main ? 'worktree' : 'repo'), h('span', { class: 'tab-name' }, r.name),
       r.branch ? h('span', { class: 'tab-branch' }, r.branch) : null,
       r.changes ? h('span', { class: 'tab-dot', title: `${r.changes} changes` }) : null,
       h('button', { class: 'tab-x', title: 'Close tab (⌘W)', onclick: (e) => { e.stopPropagation(); closeTab(r); } }, icon('x')));
@@ -92,9 +94,11 @@ function renderToolbar() {
   const busy = repo.busy > 0;
   const net = repo.netOp;
   const crumbs = h('div', { class: 'crumbs' },
-    h('button', { class: 'crumb', title: 'Switch repository', onclick: (e) => repoMenu(e.currentTarget) }, h('span', { class: 'crumb-k' }, 'repository'), h('span', { class: 'crumb-v' }, repo.name, icon('chevronDown'))),
+    h('button', { class: 'crumb', title: 'Switch repository', onclick: (e) => repoMenu(e.currentTarget) }, h('span', { class: 'crumb-k' }, 'repository'), h('span', { class: 'crumb-v' }, repo.linked ? repo.worktrees[0].path.split('/').pop() : repo.name, icon('chevronDown'))),
     h('button', { class: 'crumb', title: 'Switch branch', onclick: (e) => branchMenu(e.currentTarget) }, h('span', { class: 'crumb-k' }, 'branch'),
-      h('span', { class: 'crumb-v' }, icon('branch'), repo.branch || (st ? 'detached' : '…'), icon('chevronDown'))));
+      h('span', { class: 'crumb-v' }, icon('branch'), repo.branch || (st ? 'detached' : '…'), icon('chevronDown'))),
+    repo.worktrees.length > 1 ? h('button', { class: 'crumb', title: 'Switch worktree', onclick: (e) => W.switchMenu(e.currentTarget) }, h('span', { class: 'crumb-k' }, 'worktree'),
+      h('span', { class: 'crumb-v' }, icon('worktree'), repo.linked ? repo.name : 'main', h('span', { class: 'crumb-n' }, `${repo.worktrees.length}`), icon('chevronDown'))) : null);
   toolbar.append(
     h('button', { class: 'icon-btn tb-side', title: 'Toggle sidebar (⌥⌘S)', onclick: toggleSidebar }, icon('sidebar')),
     crumbs,
@@ -135,6 +139,7 @@ function repoMenu(anchor) {
     '-',
     { label: 'Open Repository…', icon: 'folder', kbd: '⌘O', onClick: openRepo },
     { label: 'Clone…', icon: 'download', kbd: '⇧⌘O', onClick: clone },
+    { label: 'New Worktree…', icon: 'worktree', onClick: () => W.create() },
     { label: 'Open in Editor', icon: 'code', onClick: () => bl.shell.editor(app.active.path) },
   ], anchor);
 }
@@ -230,9 +235,11 @@ function activate(r) {
   saveTabs(); render();
   r.load().then(render);
 }
-function closeTab(r) {
+function closeTab(r, { forget = false } = {}) {
   const i = app.tabs.indexOf(r);
+  if (i < 0) return;
   app.tabs.splice(i, 1);
+  if (forget) app.recent = app.recent.filter((p) => p !== r.path);
   bl.repo.close(r.path);
   if (app.active === r) app.active = app.tabs[Math.min(i, app.tabs.length - 1)] || null;
   saveTabs(); render();
@@ -291,6 +298,8 @@ function palette() {
     cmd('Fetch', 'fetch', A.fetch, '⇧⌘F'); cmd('Pull', 'pull', () => A.pull(), '⇧⌘L'); cmd('Push', 'push', () => A.push(), '⇧⌘P');
     cmd('New Branch…', 'plus', () => A.newBranch(), '⇧⌘B'); cmd('New Tag…', 'tag', () => A.newTag(), '⇧⌘T');
     cmd('Stash Changes…', 'stash', A.stash, '⇧⌘S'); cmd('Pop Stash', 'pop', () => A.pop());
+    cmd('New Worktree…', 'worktree', () => W.create(), '⌥⌘N'); cmd('Prune Worktrees…', 'trash', W.prune);
+    for (const w of repo.worktrees) if (!w.current && !w.missing && !w.bare) cmd(`Open worktree ${w.path.split('/').pop()}`, 'worktree', () => W.open(w), w.branch || 'detached');
     cmd('Show Local Changes', 'edit', () => selectSha('WIP', true), '⌘1');
     cmd('Find Commit…', 'search', openFind, '⌘F');
     cmd('Open in Terminal', 'terminal', () => bl.shell.terminal(repo.path)); cmd('Open in Finder', 'folder', () => bl.shell.finder(repo.path));
@@ -400,7 +409,7 @@ const menu = {
   wip: () => app.active && selectSha(app.active.index.has('WIP') ? 'WIP' : app.active.snap.head, true),
   sidebar: toggleSidebar, refresh: () => app.active?.load().then(render),
   fetch: () => app.active && A.fetch(), pull: () => app.active && A.pull(), push: () => app.active && A.push(),
-  branch: () => app.active && A.newBranch(), tag: () => app.active && A.newTag(), stash: () => app.active && A.stash(), pop: () => app.active && A.pop(),
+  branch: () => app.active && A.newBranch(), worktree: () => app.active?.snap && W.create(), tag: () => app.active && A.newTag(), stash: () => app.active && A.stash(), pop: () => app.active && A.pop(),
   commit: () => document.querySelector('.commit-btn:not([disabled])')?.click(),
   'stage-all': () => { const r = app.active; if (r?.status?.unstaged.length) op('stage', [r.status.unstaged.map((f) => f.path)]); },
   'unstage-all': () => { const r = app.active; if (r?.status?.staged.length) op('unstage', [r.status.staged.map((f) => f.path)]); },
@@ -409,7 +418,7 @@ bl.on('menu', (cmd) => { if (document.querySelector('.modal-back') && cmd !== 'p
 
 bl.on('progress', (line) => { app.progress = line; const p = toolbar.querySelector('.progress-line'); if (p) { p.textContent = line; p.title = line; } else if (app.active?.netOp) renderToolbar(); });
 
-const reloadSoon = debounce(async (repo, kind) => {
+const reloadNow = async (repo, kind) => {
   if (repo.busy) return;
   if (kind === 'work') await repo.loadStatus(); else await repo.load();
   if (repo === app.active) {
@@ -419,7 +428,18 @@ const reloadSoon = debounce(async (repo, kind) => {
       if (repo.diff?.kind === 'work') diffView.show(); else graph.setRepo(repo);
     } else render();
   } else renderTabs();
-}, 250);
+};
+// one debounce per tab: a commit in a worktree changes several tabs at once
+const reloaders = new WeakMap();
+const pending = new WeakMap();
+function reloadSoon(repo, kind) {
+  // a full reload wins over a cheaper working-tree one queued in the same window
+  const k = pending.get(repo) === 'work' || !pending.has(repo) ? kind : pending.get(repo);
+  pending.set(repo, k);
+  if (!reloaders.has(repo)) reloaders.set(repo, debounce(() => { const kk = pending.get(repo); pending.delete(repo); reloadNow(repo, kk); }, 250));
+  reloaders.get(repo)();
+}
+
 bl.on('repo:changed', (path, kind) => { const r = app.tabs.find((t) => t.path === path); if (r) reloadSoon(r, kind); });
 bl.on('app:focus', () => { if (app.active && !app.active.busy) reloadSoon(app.active, 'all'); });
 
@@ -448,4 +468,4 @@ document.addEventListener('keydown', (e) => {
 })();
 
 // debug handle for scripted screenshots
-window.__app = { app, render, selectSha, openDiff, openPath, palette, settings, openFind, graph, A };
+window.__app = { app, render, selectSha, openDiff, openPath, palette, settings, openFind, graph, A, W };

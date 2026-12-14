@@ -16,18 +16,18 @@ contextBridge.exposeInMainWorld('bl', {
   },
   repo: {
     pick: () => call('repo:pick'), add: (d) => call('repo:add', d), close: (r) => call('repo:close', r), forget: (r) => call('repo:forget', r),
-    init: () => call('repo:init'), pickDir: () => call('repo:pickDir'), clone: (url, parent, name) => call('repo:clone', url, parent, name),
+    init: () => call('repo:init'), pickDir: (msg, def) => call('repo:pickDir', msg, def), clone: (url, parent, name) => call('repo:clone', url, parent, name),
   },
   git: {
     snapshot: (r, o) => call('git:snapshot', r, o), status: (r) => call('git:status', r), commit: (r, sha) => call('git:commit', r, sha),
     commitDiff: (r, sha, f, o) => call('git:commitDiff', r, sha, f, o), workingDiff: (r, f, staged, o) => call('git:workingDiff', r, f, staged, o),
     blob: (r, rev, f) => call('git:blob', r, rev, f), lastMessage: (r) => call('git:lastMessage', r), search: (r, q) => call('git:search', r, q),
-    fileLog: (r, f) => call('git:fileLog', r, f),
+    fileLog: (r, f) => call('git:fileLog', r, f), worktrees: (r) => call('git:worktrees', r),
     op: (r, name, ...a) => call('git:op', r, name, ...a),
   },
   shell: {
     finder: (r, f) => call('shell:finder', r, f), terminal: (r) => call('shell:terminal', r), editor: (r, f) => call('shell:editor', r, f),
-    external: (u) => call('shell:external', u), copy: (t) => call('clip:copy', t),
+    external: (u) => call('shell:external', u), worktree: (r, p, how) => call('shell:worktree', r, p, how), copy: (t) => call('clip:copy', t),
   },
   on: (ch, fn) => {
     const ok = ['menu', 'repo:changed', 'app:focus', 'progress'];

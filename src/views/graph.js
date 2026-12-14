@@ -189,11 +189,11 @@ export function createGraph({ onSelect, onOpen, onContext, onRefContext, onRefOp
     const more = refs.length - 1;
     const wrap = h('div', { class: 'pills' });
     const pill = (r) => {
-      const p = h('span', { class: `pill ${r.kind}${r.current ? ' current' : ''}`, style: { '--c': color }, title: refs.map((x) => x.name + (x.remote ? ` ⇄ ${x.remote}` : '')).join('\n') },
+      const p = h('span', { class: `pill ${r.kind}${r.current ? ' current' : ''}`, style: { '--c': color }, title: refs.map((x) => x.name + (x.remote ? ` ⇄ ${x.remote}` : '') + (x.wt ? `  (worktree ${x.wt.path.split('/').pop()})` : '')).join('\n') },
         r.current ? icon('check') : null,
         r.kind === 'tag' ? icon('tag') : null,
         h('span', { class: 'pill-name' }, r.name),
-        r.kind === 'local' ? icon('laptop', 'pill-ic') : null,
+        r.wt ? icon('worktree', 'pill-ic') : r.kind === 'local' ? icon('laptop', 'pill-ic') : null,
         r.kind === 'remote' || r.remote ? icon('cloud', 'pill-ic') : null);
       p.addEventListener('dblclick', (e) => { e.stopPropagation(); onRefOpen?.(r); });
       p.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); onSelect(c.sha); onRefContext?.(r, e); });

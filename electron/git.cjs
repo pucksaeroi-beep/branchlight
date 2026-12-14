@@ -313,6 +313,62 @@ async function workingDiff(repo, file, staged, opts = {}) {
   return parseDiff(await git(repo, args))[0] || null;
 }
 
+// ---------------------------------------------------------------- worktrees
+
+/** `git worktree list --porcelain` → [{path, head, branch, bare, detached, locked, lockReason, prunable, prunableReason, main}] */
+function parseWorktrees(out) {
+  const list = [];
+  let w = null;
+  for (const line of String(out).split('\n')) {
+    if (!line) { w = null; continue; }
+    const sp = line.indexOf(' ');
+    const key = sp < 0 ? line : line.slice(0, sp), val = sp < 0 ? '' : line.slice(sp + 1);
+    if (key === 'worktree') { w = { path: val, head: null, branch: null, bare: false, detached: false, locked: false, lockReason: '', prunable: false, prunableReason: '', main: !list.length }; list.push(w); continue; }
+    if (!w) continue;
+    if (key === 'HEAD') w.head = val;
+    else if (key === 'branch') w.branch = val.replace(/^refs\/heads\//, '');
+    else if (key === 'bare') w.bare = true;
+    else if (key === 'detached') w.detached = true;
+    else if (key === 'locked') { w.locked = true; w.lockReason = val; }
+    else if (key === 'prunable') { w.prunable = true; w.prunableReason = val; }
+  }
+  return list;
+}
+
+const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+
+/** Every worktree of the repository, with `current` for `repo` and a count of uncommitted files. */
+async function worktrees(repo) {
+  const r = await run(repo, ['worktree', 'list', '--porcelain']);
+  if (r.code !== 0) return [];
+  const list = parseWorktrees(r.out);
+  const me = real(repo);
+  await Promise.all(list.map(async (w) => {
+    w.current = real(w.path) === me;
+    w.missing = !fs.existsSync(w.path);
+    w.changes = 0;
+    if (w.bare || w.missing) return;
+    const s = await run(w.path, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=normal'], { timeout: 8000 });
+    if (s.code === 0) w.changes = s.out.split('\0').filter((x) => /^[ MADRCU?!]{2} /.test(x)).length;
+  }));
+  return list;
+}
+
+/** The worktree entry for `p` (must be listed by git), so operations never touch arbitrary folders. */
+async function findWorktree(repo, p) {
+  const want = real(String(p || ''));
+  const w = (await worktrees(repo)).find((x) => real(x.path) === want || x.path === p);
+  if (!w) throw new Error('Not a worktree of this repository: ' + p);
+  return w;
+}
+
+/** Folder for a new worktree: absolute, not inside another repo's .git, not an option. */
+function safeDir(p) {
+  const s = String(p || '');
+  if (!s || !path.isAbsolute(s) || /[\0\n]/.test(s) || s.split('/').includes('..')) throw new Error('Choose an absolute folder for the worktree');
+  return path.normalize(s);
+}
+
 /** Old/new blobs for an image preview (base64), or null when absent. */
 async function blob(repo, rev, file) {
   if (rev === ':working') {
@@ -330,5 +386,6 @@ function safeRef(s) {
 
 module.exports = {
   run, git, stream, setPath, toplevel, gitDir, operation, log, refs, status, stashes, remotes, commit, commitDiff, workingDiff, blob, safeRef,
+  worktrees, findWorktree, safeDir, parseWorktrees, real,
   parseLog, parseDecorations, parseRefs, parseStatus, parseNameStatus, parseNumstat, parseDiff, parseStashes, EMPTY_TREE,
 };

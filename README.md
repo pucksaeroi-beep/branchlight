@@ -90,6 +90,16 @@ A banner shows the merge, rebase, cherry-pick or revert in progress, with **Abor
 
 **⌘K** fuzzy-finds branches to check out, recent repositories and every command.
 
+### 🌳 Worktrees
+<img src="docs/screenshots/worktrees.png" alt="Worktrees in the sidebar and the worktree switcher" width="100%" />
+
+Work on two branches at once, each in its own folder, without stashing. The **Worktrees** section in the sidebar lists every checkout with its branch, uncommitted-file count, lock and missing state.
+
+- **New Worktree** (⌥⌘N, the sidebar **+**, or right-click a commit or branch): on a new branch, an existing local or remote branch, or a detached commit. Branchlight suggests a folder next to the repository (`<repo>.worktrees/<branch>`) and can open it in a new tab.
+- **Switch** with the *worktree* menu in the toolbar or ⌘K. Each worktree opens as its own tab.
+- **Remove** (optionally with its branch), **Move**, **Lock / Unlock** and **Prune** missing folders from the right-click menu.
+- A branch checked out in another worktree has a worktree badge. Checking it out offers to open that worktree, because git allows a branch in one worktree at a time.
+
 ### 🖱️ Everything is a right-click away
 <img src="docs/screenshots/context-menu.png" alt="Context menu" width="100%" />
 
@@ -105,7 +115,7 @@ A banner shows the merge, rebase, cherry-pick or revert in progress, with **Abor
 | **Remote** | Fetch all (with prune). Pull as merge, rebase or ff-only. Push with automatic `-u` on the first push, force-with-lease, or push tags. |
 | **Tags** | Lightweight or annotated. Push and delete. |
 | **Commit** | 50/72 summary counter, description, amend (pre-fills the last message), and ⌘↩ to commit. |
-| **Live refresh** | FSEvents watches the working tree and `.git`, so changes from your editor or terminal show up immediately. |
+| **Live refresh** | FSEvents watches the working tree and `.git` (for a worktree, also the shared repository), so changes from your editor or terminal show up immediately. |
 | **Clone / Init** | Clone with live progress, or start a new repository with `main`. |
 | **Shortcuts out** | Open the repo in Terminal, Finder or VS Code. |
 
@@ -132,7 +142,8 @@ xattr -dr com.apple.quarantine /Applications/Branchlight.app
 
 ```bash
 npm run demo             # creates ./demo/aurora-weather with fake history, branches, tags,
-                         # a stash, local changes, a remote that is ahead, and a ready-made conflict
+                         # a stash, local changes, a remote that is ahead, a ready-made conflict
+                         # and two worktrees in demo/aurora-weather.worktrees
 npm start                # then ⌘O → demo/aurora-weather
 ```
 
@@ -158,6 +169,7 @@ npm test        # parsers, graph layout, and patch building against real git
 | Clone | ⇧⌘O | | Refresh | ⌘R |
 | New tab / Close tab | ⌘T / ⌘W | | Toggle sidebar | ⌥⌘S |
 | Switch tab | ⌥⌘1…9 | | Open in Terminal | ⌥⌘T |
+| New worktree | ⌥⌘N | | | |
 | Move in graph | ↑ ↓ PgUp PgDn | | Close diff / find | Esc |
 
 ## 🔧 How it works
@@ -187,12 +199,13 @@ npm test        # parsers, graph layout, and patch building against real git
 ```
 electron/
   main.cjs        window, menu, IPC allow-list, FSEvents watcher
-  git.cjs         git runner + parsers (status v2, log, refs, diff, numstat)
+  git.cjs         git runner + parsers (status v2, log, refs, diff, numstat, worktrees)
   preload.cjs     window.bl API
 src/
   main.js         tabs, toolbar, welcome, palette, settings
   app.js          Repo state + op() runner
   actions.js      branch/merge/rebase/stash/push dialogs + context menus
+  worktrees.js    worktree dialogs, menus and switcher
   views/          graph · sidebar · panel · diff
   lib/            graph layout · patch builder (pure, unit-tested)
 scripts/
@@ -217,6 +230,11 @@ test/             node --test
 - 🔍 **ดู diff แบบ unified และ split** ไฮไลต์คำที่เปลี่ยนในบรรทัด และดูรูปภาพก่อนและหลังเทียบกันได้
 - 🧯 **แก้ conflict ง่าย** มีแถบบอกว่ากำลัง merge หรือ rebase อยู่ พร้อมปุ่ม Abort และ Continue แล้วเลือก Ours, Theirs หรือ Mark Resolved ได้
 - 📦 **stash, branch, tag, merge, rebase, cherry-pick, revert และ reset ครบ** คลิกขวาที่ commit, branch หรือไฟล์แล้วเลือกได้เลย
+- 🌳 **Worktree** ทำงานหลาย branch พร้อมกันได้ แต่ละ branch อยู่คนละโฟลเดอร์ ไม่ต้อง stash
+  - สร้างได้จาก branch ใหม่, branch ที่มีอยู่แล้ว (ทั้ง local และ remote) หรือ commit แบบ detached (⌥⌘N หรือคลิกขวาที่ commit/branch)
+  - สลับ worktree จากเมนู *worktree* บน toolbar หรือ ⌘K แต่ละ worktree เปิดเป็นแท็บของตัวเอง
+  - คลิกขวาเพื่อ ลบ (เลือกลบ branch ไปด้วยได้), ย้ายโฟลเดอร์, lock/unlock และ prune โฟลเดอร์ที่หายไปแล้ว
+  - branch ที่เปิดอยู่ใน worktree อื่นมีป้ายบอก ถ้ากด checkout แอปจะเสนอให้เปิด worktree นั้นแทน
 - 🔁 **Stash & Switch** ถ้าสลับ branch ไม่ได้เพราะมีงานค้าง แอปจะ stash ให้ สลับ branch แล้วเอางานกลับมาให้อัตโนมัติ
 - ⌨️ **⌘K** ค้นหาแล้วสลับ branch, เปิด repo หรือสั่งคำสั่งใดก็ได้
 - 🗂️ เปิดหลาย repo พร้อมกันเป็น**แท็บ** และหน้าจอรีเฟรชเองทันทีเมื่อไฟล์ในโปรเจกต์เปลี่ยน
@@ -234,6 +252,6 @@ npm run install-app      # build แล้วคัดลอก Branchlight.app 
 
 ครั้งแรกให้คลิกขวาที่แอปแล้วเลือก **Open** (เพราะแอปไม่ได้ลงลายเซ็นของ Apple)
 
-อยากลองโดยไม่แตะ repo จริง ใช้ `npm run demo` เพื่อสร้าง repo ตัวอย่างที่มีประวัติ commit, branch, stash และ conflict ที่เตรียมไว้ให้ลอง (ข้อมูลทั้งหมดเป็นของปลอม)
+อยากลองโดยไม่แตะ repo จริง ใช้ `npm run demo` เพื่อสร้าง repo ตัวอย่างที่มีประวัติ commit, branch, stash, worktree และ conflict ที่เตรียมไว้ให้ลอง (ข้อมูลทั้งหมดเป็นของปลอม)
 
 Branchlight เรียก **git ที่ติดตั้งอยู่ในเครื่อง** โดยตรง SSH key, credential, hook และ GPG จึงใช้ได้เหมือนใน Terminal ทุกอย่าง
